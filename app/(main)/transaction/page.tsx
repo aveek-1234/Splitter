@@ -45,7 +45,7 @@ export default function TransactionPage() {
     to: undefined,
   });
 
-  const { mutate: triggerExport } = useMutateQuery();
+  const { mutate: triggerExport, error: exportError } = useMutateQuery();
 
 
 
@@ -140,6 +140,9 @@ const allTransactions = [
           />
         </CardHeader>
         <CardContent className="space-y-4">
+          {exportError && (
+            <p className="text-sm text-red-600">{exportError}</p>
+          )}
           {allTransactions.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
               No transactions found

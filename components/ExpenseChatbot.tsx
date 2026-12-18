@@ -182,13 +182,15 @@ export function ExpenseChatbot() {
           ragUsed: result.ragUsed,
         },
       ]);
-    } catch {
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
           content:
-            "I hit a temporary issue while checking your expenses. Please try again in a moment.",
+            err instanceof Error && err.message
+              ? err.message
+              : "I hit a temporary issue while checking your expenses. Please try again in a moment.",
         },
       ]);
     } finally {
