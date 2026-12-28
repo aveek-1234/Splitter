@@ -63,7 +63,7 @@ public sealed class ExportJobs
                 });
             }).GeneratePdf();
 
-            await _convex.ActionAsAdminAsync("sendEmail:sendEmail", new
+            await _convex.ActionAsServerAsync("sendEmail:sendEmail", new
             {
                 to = email,
                 subject = "Your Transaction Export",

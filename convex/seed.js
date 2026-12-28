@@ -1,11 +1,11 @@
 // convex/seed.js
-import { mutation } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
 
 /**
  * Seed database with dummy data using your existing users
  * Run with: npx convex run seed:seedDatabase
  */
-export const seedDatabase = mutation({
+export const seedDatabase = internalMutation({
   args: {},
   handler: async (ctx) => {
     // Check if database already has data to avoid duplicate seeding

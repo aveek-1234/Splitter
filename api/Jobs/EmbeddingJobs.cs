@@ -29,7 +29,7 @@ public sealed class EmbeddingJobs
     public async Task UpsertAsync(string sourceTable, string sourceId, CancellationToken cancellationToken)
     {
         await _qdrant.EnsureCollectionAsync(cancellationToken);
-        var document = await _convex.QueryAsAdminAsync(
+        var document = await _convex.QueryAsServerAsync(
             "embeddings:getEmbeddableDocument",
             new { sourceTable, sourceId },
             cancellationToken);
@@ -58,7 +58,7 @@ public sealed class EmbeddingJobs
     public async Task BackfillAsync(int batchSize, CancellationToken cancellationToken)
     {
         await _qdrant.EnsureCollectionAsync(cancellationToken);
-        var documents = await _convex.QueryAsAdminAsync("embeddings:getAllEmbeddableDocuments", new { }, cancellationToken);
+        var documents = await _convex.QueryAsServerAsync("embeddings:getAllEmbeddableDocuments", new { }, cancellationToken);
         if (documents.ValueKind != JsonValueKind.Array)
         {
             return;

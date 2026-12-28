@@ -1,9 +1,11 @@
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { Resend } from "resend";
+import { requireServer, serverArgs } from "./serverAuth";
 
 export const sendEmail = action({
   args: {
+    ...serverArgs,
     to: v.string(),
     subject: v.string(),
     html: v.string(),
@@ -20,6 +22,8 @@ export const sendEmail = action({
   },
 
   handler: async (ctx, args) => {
+    requireServer(args.serverSecret);
+
     const apiKey = process.env.RESEND_API_KEY;
 
     if (!apiKey) {

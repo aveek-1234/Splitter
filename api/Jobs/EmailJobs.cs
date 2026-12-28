@@ -20,7 +20,7 @@ public sealed class EmailJobs
 
     public async Task SendPaymentRemindersAsync()
     {
-        var users = await _convex.QueryAsAdminAsync("inngest:getUsersWithDebts", new { });
+        var users = await _convex.QueryAsServerAsync("inngest:getUsersWithDebts", new { });
         if (users.ValueKind != JsonValueKind.Array)
         {
             return;
@@ -56,7 +56,7 @@ public sealed class EmailJobs
                     </div>
                     """;
 
-                await _convex.ActionAsAdminAsync("sendEmail:sendEmail", new
+                await _convex.ActionAsServerAsync("sendEmail:sendEmail", new
                 {
                     to = user.GetProperty("email").GetString(),
                     subject = "Pending Payment Reminder",
@@ -73,7 +73,7 @@ public sealed class EmailJobs
 
     public async Task SendSpendingInsightsAsync()
     {
-        var users = await _convex.QueryAsAdminAsync("inngest:getUsersWithExpenses", new { });
+        var users = await _convex.QueryAsServerAsync("inngest:getUsersWithExpenses", new { });
         if (users.ValueKind != JsonValueKind.Array)
         {
             return;
@@ -84,7 +84,7 @@ public sealed class EmailJobs
             try
             {
                 var userId = user.GetProperty("_id").GetString();
-                var expenses = await _convex.QueryAsAdminAsync("inngest:getUserMonthlyExpenses", new { userId });
+                var expenses = await _convex.QueryAsServerAsync("inngest:getUserMonthlyExpenses", new { userId });
                 if (!expenses.TryGetProperty("expenses", out var expenseList) || expenseList.GetArrayLength() == 0)
                 {
                     continue;
@@ -104,7 +104,7 @@ public sealed class EmailJobs
                     prompt,
                     0.7);
 
-                await _convex.ActionAsAdminAsync("sendEmail:sendEmail", new
+                await _convex.ActionAsServerAsync("sendEmail:sendEmail", new
                 {
                     to = user.GetProperty("email").GetString(),
                     subject = "Your Monthly Financial Insights",

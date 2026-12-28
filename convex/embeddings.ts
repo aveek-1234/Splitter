@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
+import { requireServer, serverArgs } from "./serverAuth";
 
 export type EmbeddableDocument = {
   sourceTable: "users" | "groups" | "expenses" | "settlements";
@@ -100,10 +101,13 @@ function buildSettlementDocument(
 
 export const getEmbeddableDocument = query({
   args: {
+    ...serverArgs,
     sourceTable: v.union(v.literal("expenses"), v.literal("settlements")),
     sourceId: v.string(),
   },
-  handler: async (ctx, { sourceTable, sourceId }) => {
+  handler: async (ctx, { serverSecret, sourceTable, sourceId }) => {
+    requireServer(serverSecret);
+
     const [users, groups] = await Promise.all([
       ctx.db.query("users").collect(),
       ctx.db.query("groups").collect(),
@@ -131,8 +135,10 @@ export const getEmbeddableDocument = query({
 });
 
 export const getAllEmbeddableDocuments = query({
-  args: {},
-  handler: async (ctx) => {
+  args: serverArgs,
+  handler: async (ctx, { serverSecret }) => {
+    requireServer(serverSecret);
+
     const [users, groups, expenses, settlements] = await Promise.all([
       ctx.db.query("users").collect(),
       ctx.db.query("groups").collect(),
