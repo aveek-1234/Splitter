@@ -54,11 +54,16 @@ export const getCurrentUser = query({
 export const getUserById = query({
     args:{id: v.string()},
     handler: async(ctx, args)=>{
+        const identity = await ctx.auth.getUserIdentity();
+        if(!identity){
+            throw new Error("User not authenticated");
+        }
         const user = await ctx.db.get(args.id as Id<"users"> );
         if(!user){
             throw new Error("User not found");
         }
-        return user;
+        // Leave out tokenId: other users have no reason to see it.
+        return { _id: user._id, name: user.name, email: user.email, imageUrl: user.imageUrl };
     }
 });
 

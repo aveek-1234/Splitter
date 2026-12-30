@@ -23,6 +23,9 @@ export const createSettlement: ReturnType<typeof mutation> = mutation({
     if (args.paidByUserId === args.receivedByUserId) {
       throw new Error("Payer and receiver cannot be the same user");
     }
+    if (args.paidByUserId !== user._id && args.receivedByUserId !== user._id) {
+      throw new Error("You must be the payer or receiver of this settlement");
+    }
 
     // If groupId is provided, make sure group exists and user is a member
     if (args.groupId) {

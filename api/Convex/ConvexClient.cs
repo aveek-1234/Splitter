@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Splitter.Api.Convex;
 
@@ -18,8 +19,8 @@ public interface IConvexClient
     Task<JsonElement> QueryAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default);
     Task<JsonElement> MutationAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default);
     Task<JsonElement> ActionAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default);
-    Task<JsonElement> QueryAsAdminAsync(string path, object? args, CancellationToken cancellationToken = default);
-    Task<JsonElement> ActionAsAdminAsync(string path, object? args, CancellationToken cancellationToken = default);
+    Task<JsonElement> QueryAsServerAsync(string path, object args, CancellationToken cancellationToken = default);
+    Task<JsonElement> ActionAsServerAsync(string path, object args, CancellationToken cancellationToken = default);
 }
 
 public sealed class ConvexClient : IConvexClient
@@ -31,7 +32,7 @@ public sealed class ConvexClient : IConvexClient
     };
 
     private readonly HttpClient _http;
-    private readonly string _adminToken;
+    private readonly string? _serverSecret;
 
     public ConvexClient(HttpClient http, IConfiguration configuration)
     {
@@ -43,10 +44,9 @@ public sealed class ConvexClient : IConvexClient
             ?? throw new InvalidOperationException("Convex:Url / CONVEX_URL is required.");
 
         _http.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
-        _adminToken = FirstNonEmpty(
-            configuration["Convex:AdminToken"],
-            Environment.GetEnvironmentVariable("CONVEX_ADMIN_TOKEN"))
-            ?? string.Empty;
+        _serverSecret = FirstNonEmpty(
+            configuration["Convex:ServerSecret"],
+            Environment.GetEnvironmentVariable("CONVEX_SERVER_SECRET"));
     }
 
     public Task<JsonElement> QueryAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default)
@@ -58,11 +58,24 @@ public sealed class ConvexClient : IConvexClient
     public Task<JsonElement> ActionAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default)
         => SendAsync("api/action", path, args, bearerToken, cancellationToken);
 
-    public Task<JsonElement> QueryAsAdminAsync(string path, object? args, CancellationToken cancellationToken = default)
-        => SendAsync("api/query", path, args, string.IsNullOrWhiteSpace(_adminToken) ? null : _adminToken, cancellationToken);
+    public Task<JsonElement> QueryAsServerAsync(string path, object args, CancellationToken cancellationToken = default)
+        => SendAsync("api/query", path, WithServerSecret(args), null, cancellationToken);
 
-    public Task<JsonElement> ActionAsAdminAsync(string path, object? args, CancellationToken cancellationToken = default)
-        => SendAsync("api/action", path, args, string.IsNullOrWhiteSpace(_adminToken) ? null : _adminToken, cancellationToken);
+    public Task<JsonElement> ActionAsServerAsync(string path, object args, CancellationToken cancellationToken = default)
+        => SendAsync("api/action", path, WithServerSecret(args), null, cancellationToken);
+
+    // Proves to Convex that the call comes from this API; see convex/serverAuth.ts.
+    private JsonObject WithServerSecret(object args)
+    {
+        if (_serverSecret is null)
+        {
+            throw new InvalidOperationException("Convex:ServerSecret / CONVEX_SERVER_SECRET is required.");
+        }
+
+        var withSecret = JsonSerializer.SerializeToNode(args, JsonOptions)!.AsObject();
+        withSecret["serverSecret"] = _serverSecret;
+        return withSecret;
+    }
 
     private async Task<JsonElement> SendAsync(
         string endpoint,

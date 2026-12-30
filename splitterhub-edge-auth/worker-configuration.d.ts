@@ -6,6 +6,7 @@ declare namespace Cloudflare {
 		mainModule: typeof import("./src/index");
 	}
 	interface Env {
+		IP_LIMIT: RateLimit;
 	}
 }
 interface Env extends Cloudflare.Env {}

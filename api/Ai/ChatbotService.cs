@@ -109,7 +109,6 @@ public sealed class ChatbotService
                     SettlementArgs(root),
                     bearerToken,
                     cancellationToken),
-                "search_related" => await SearchRelatedAsync(root, sources, cancellationToken),
                 _ => JsonSerializer.Serialize(new { error = $"Unknown tool {call.Name}" }),
             };
         }
@@ -251,8 +250,10 @@ public sealed class ChatbotService
         Tool("get_balances", "Get who owes the current user money and who the user still owes. Use for settle-up and balance questions.", """{"type":"object","properties":{},"additionalProperties":false}"""),
         Tool("get_spending_summary", "Get spending totals, category totals, and balance overview. Optionally filter by month (YYYY-MM) and/or category.", """{"type":"object","properties":{"month":{"type":"string","description":"Optional month filter as YYYY-MM, e.g. 2026-08"},"category":{"type":"string","description":"Optional expense category filter, e.g. food"}},"additionalProperties":false}"""),
         Tool("list_expenses", "List the user's expenses with optional filters for category, month (YYYY-MM), group name, and limit. Use for biggest expenses, category spend, or recent activity.", """{"type":"object","properties":{"category":{"type":"string","description":"Expense category filter"},"month":{"type":"string","description":"Month filter as YYYY-MM, e.g. 2026-08"},"groupName":{"type":"string","description":"Group name filter; use private/none for non-group expenses"},"limit":{"type":"number","description":"Max expenses to return (default 50, max 100)"}},"additionalProperties":false}"""),
-        Tool("list_settlements", "List recent settlements/repayments for the current user. Optionally filter by month (YYYY-MM).", """{"type":"object","properties":{"month":{"type":"string","description":"Month filter as YYYY-MM, e.g. 2026-08"},"limit":{"type":"number","description":"Max settlements to return (default 50, max 100)"}},"additionalProperties":false}"""),
-        Tool("search_related", "Fuzzy search related expense, settlement, group, or user records when the user refers to something vaguely (for example a trip nickname or old description).", """{"type":"object","properties":{"question":{"type":"string","description":"Search query derived from the user question"},"limit":{"type":"number","description":"Max related records to return (default 5)"}},"required":["question"],"additionalProperties":false}""")
+        Tool("list_settlements", "List recent settlements/repayments for the current user. Optionally filter by month (YYYY-MM).", """{"type":"object","properties":{"month":{"type":"string","description":"Month filter as YYYY-MM, e.g. 2026-08"},"limit":{"type":"number","description":"Max settlements to return (default 50, max 100)"}},"additionalProperties":false}""")
+        // search_related is switched off: the vector index mixes every user's records and
+        // the search has no per-user filter. Restore it here and in ExecuteToolAsync only
+        // once QdrantClient.SearchAsync filters by the signed-in user.
     );
 
     private static JsonObject Tool(string name, string description, string parametersJson)

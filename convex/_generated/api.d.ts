@@ -19,6 +19,7 @@ import type * as individualExpenses from "../individualExpenses.js";
 import type * as inngest from "../inngest.js";
 import type * as seed from "../seed.js";
 import type * as sendEmail from "../sendEmail.js";
+import type * as serverAuth from "../serverAuth.js";
 import type * as settlement from "../settlement.js";
 import type * as userTransactions from "../userTransactions.js";
 import type * as users from "../users.js";
@@ -41,6 +42,7 @@ declare const fullApi: ApiFromModules<{
   inngest: typeof inngest;
   seed: typeof seed;
   sendEmail: typeof sendEmail;
+  serverAuth: typeof serverAuth;
   settlement: typeof settlement;
   userTransactions: typeof userTransactions;
   users: typeof users;

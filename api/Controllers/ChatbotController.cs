@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 using Splitter.Api.Ai;
 using Splitter.Api.Convex;
@@ -22,6 +23,7 @@ public sealed class ChatbotController : ConvexControllerBase
     public Task<IActionResult> Context(CancellationToken cancellationToken)
         => Query("chatbot:getExpenseChatContext", new { }, cancellationToken);
 
+    [EnableRateLimiting("chat")]
     [HttpPost("ask")]
     public async Task<IActionResult> Ask([FromBody] JsonElement body, CancellationToken cancellationToken)
     {

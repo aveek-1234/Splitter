@@ -1,5 +1,6 @@
 using Hangfire;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 using Splitter.Api.Convex;
 using Splitter.Api.Jobs;
@@ -47,6 +48,7 @@ public sealed class SettlementsTransactionsController : ConvexControllerBase
     public Task<IActionResult> Transactions(CancellationToken cancellationToken)
         => Query("userTransactions:getUserTransactions", new { }, cancellationToken);
 
+    [EnableRateLimiting("export")]
     [HttpPost("api/exports")]
     public async Task<IActionResult> Export([FromBody] JsonElement body, CancellationToken cancellationToken)
     {

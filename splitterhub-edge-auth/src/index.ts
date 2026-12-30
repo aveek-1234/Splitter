@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 const JWKS = createRemoteJWKSet(new URL('https://clerk.splitterhub.cloud/.well-known/jwks.json'));
 
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
 		const path = url.pathname.toLowerCase();
 		const ip = request.headers.get('cf-connecting-ip') || 'unknown';
@@ -56,6 +56,16 @@ export default {
 			newResponse.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
 
 			return newResponse;
+		}
+
+		const { success } = await env.IP_LIMIT.limit({ key: ip });
+		if (!success) {
+			const message = 'Too many requests. Please wait a minute and try again.';
+			const headers = { 'Retry-After': '60' };
+			if (path.startsWith('/api/')) {
+				return Response.json({ error: message }, { status: 429, headers });
+			}
+			return new Response(message, { status: 429, headers });
 		}
 
 		const suspiciousPatterns = ['/wp-admin', '/wp-login', '/xmlrpc.php', '.env', '.git', 'setup-config.php'];

@@ -22,6 +22,18 @@ export const createExpense: ReturnType<typeof mutation> = mutation({
     handler:async(ctx, args)=>{
         const user = await ctx.runQuery(api.users.getCurrentUser);
 
+        if (args.amount <= 0) {
+          throw new Error("Amount must be greater than zero");
+        }
+        if (args.splits.some((split) => split.amount < 0)) {
+          throw new Error("Split amounts cannot be negative");
+        }
+
+        const participantIds = [
+          args.paidByUserId,
+          ...args.splits.map((split) => split.userId),
+        ];
+
         if(args.groupId)
         {
           const group = await ctx.db.get(args.groupId)
@@ -34,6 +46,13 @@ export const createExpense: ReturnType<typeof mutation> = mutation({
           {
             throw new Error("You are not a member")
           }
+          const memberIds = new Set(group.members.map((member) => member.userId));
+          if (participantIds.some((id) => !memberIds.has(id))) {
+            throw new Error("Everyone in the expense must belong to the group");
+          }
+        }
+        else if (!participantIds.includes(user._id)) {
+          throw new Error("You must be part of this expense");
         }
 
         const totalSplitAmount = args.splits.reduce(

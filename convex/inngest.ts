@@ -1,11 +1,17 @@
 import { TableNamesInDataModel } from "convex/server";
 import { query } from "./_generated/server";
 import { GenericId, v } from "convex/values";
+import { requireServer, serverArgs } from "./serverAuth";
 
 // Place the handler within the query definition for getUserMonthlyExpenses
 export const getUserMonthlyExpenses = query({
-  args: { userId: v.id("users") },
-  handler: async (ctx: any, { userId }: { userId: GenericId<"users"> }) => {
+  args: { ...serverArgs, userId: v.id("users") },
+  handler: async (
+    ctx: any,
+    { serverSecret, userId }: { serverSecret: string; userId: GenericId<"users"> },
+  ) => {
+    requireServer(serverSecret);
+
     const now = new Date();
     const prevMonth = new Date(now);
     prevMonth.setMonth(now.getMonth() - 1);
@@ -59,7 +65,10 @@ export const getUserMonthlyExpenses = query({
 });
 
 export const getUsersWithDebts = query({
-  handler: async (ctx) => {
+  args: serverArgs,
+  handler: async (ctx, { serverSecret }) => {
+    requireServer(serverSecret);
+
     console.log("[getUsersWithDebts] Starting execution...");
     
     const users = await ctx.db.query("users").collect();
@@ -323,7 +332,10 @@ export const getUsersWithDebts = query({
 });
 
 export const getUsersWithExpenses = query({
-  handler: async (ctx) => {
+  args: serverArgs,
+  handler: async (ctx, { serverSecret }) => {
+    requireServer(serverSecret);
+
     const users = await ctx.db.query("users").collect();
     const result = [];
 
