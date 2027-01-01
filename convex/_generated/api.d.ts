@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as aiUsage from "../aiUsage.js";
 import type * as chatbot from "../chatbot.js";
 import type * as contacts from "../contacts.js";
 import type * as createExpense from "../createExpense.js";
@@ -31,6 +32,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  aiUsage: typeof aiUsage;
   chatbot: typeof chatbot;
   contacts: typeof contacts;
   createExpense: typeof createExpense;

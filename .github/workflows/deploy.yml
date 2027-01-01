@@ -141,6 +141,9 @@ jobs:
             export CONVEX_URL="${{ secrets.NEXT_PUBLIC_CONVEX_URL }}"
             export CONVEX_SERVER_SECRET="${{ secrets.CONVEX_SERVER_SECRET }}"
             export GROQ_API_KEY="${{ secrets.GROQ_API_KEY }}"
+            export AZURE_TENANT_ID="${{ secrets.AZURE_TENANT_ID }}"
+            export AZURE_CLIENT_ID="${{ secrets.AZURE_CLIENT_ID }}"
+            export AZURE_CLIENT_SECRET="${{ secrets.AZURE_CLIENT_SECRET }}"
 
             docker compose pull
 

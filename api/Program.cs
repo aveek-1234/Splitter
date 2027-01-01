@@ -11,6 +11,16 @@ using Splitter.Api.Jobs;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// One-time setup: dotnet run -- setup-foundry-agent
+// Run it again after changing the chatbot's instructions or tools.
+if (args.Contains("setup-foundry-agent"))
+{
+    var published = await new FoundryAgentClient(builder.Configuration)
+        .PublishAgentAsync(ChatbotService.Instructions, ChatbotService.ToolDefinitions);
+    Console.WriteLine($"Published {published}");
+    return;
+}
+
 var configuredIssuer = builder.Configuration["Clerk:Issuer"];
 var clerkIssuer = NormalizeIssuer(
     string.IsNullOrWhiteSpace(configuredIssuer)
@@ -50,6 +60,7 @@ builder.Services.AddHttpClient<IConvexClient, ConvexClient>();
 builder.Services.AddHttpClient<OllamaClient>();
 builder.Services.AddHttpClient<QdrantClient>();
 builder.Services.AddHttpClient<GroqClient>();
+builder.Services.AddSingleton<FoundryAgentClient>();
 builder.Services.AddScoped<ChatbotService>();
 builder.Services.AddTransient<EmbeddingJobs>();
 builder.Services.AddTransient<EmailJobs>();

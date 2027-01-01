@@ -8,21 +8,90 @@ namespace Splitter.Api.Ai;
 public sealed class ChatbotService
 {
     private const int MaxToolRounds = 6;
+    private const string OutOfRoundsAnswer =
+        "I couldn't finish that question in time. Please try a more specific question.";
+    private static readonly TimeSpan FoundryTimeout = TimeSpan.FromSeconds(45);
 
     private readonly IConvexClient _convex;
     private readonly OllamaClient _ollama;
     private readonly QdrantClient _qdrant;
     private readonly GroqClient _groq;
+    private readonly FoundryAgentClient _foundry;
+    private readonly ILogger<ChatbotService> _logger;
 
-    public ChatbotService(IConvexClient convex, OllamaClient ollama, QdrantClient qdrant, GroqClient groq)
+    public ChatbotService(
+        IConvexClient convex,
+        OllamaClient ollama,
+        QdrantClient qdrant,
+        GroqClient groq,
+        FoundryAgentClient foundry,
+        ILogger<ChatbotService> logger)
     {
         _convex = convex;
         _ollama = ollama;
         _qdrant = qdrant;
         _groq = groq;
+        _foundry = foundry;
+        _logger = logger;
     }
 
+    /// <summary>Uses Foundry until the month's shared limit is reached, then Groq.</summary>
     public async Task<object> AskAsync(string question, string bearerToken, CancellationToken cancellationToken)
+    {
+        if (_foundry.IsConfigured)
+        {
+            try
+            {
+                if (await ClaimFoundryQuestionAsync(cancellationToken))
+                {
+                    return await AskFoundryAsync(question, bearerToken, cancellationToken);
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Foundry could not answer; using Groq for this question");
+            }
+        }
+
+        return await AskGroqAsync(question, bearerToken, cancellationToken);
+    }
+
+    private async Task<bool> ClaimFoundryQuestionAsync(CancellationToken cancellationToken)
+    {
+        var claim = await _convex.MutationAsServerAsync(
+            "aiUsage:claimFoundryQuestion",
+            new { monthlyLimit = _foundry.MonthlyQuestionLimit },
+            cancellationToken);
+        var allowed = claim.GetProperty("allowed").GetBoolean();
+        _logger.LogInformation(
+            "Foundry questions this month: {Used} of {Limit}; using {Provider}",
+            claim.GetProperty("used").GetDouble(),
+            _foundry.MonthlyQuestionLimit,
+            allowed ? "Foundry" : "Groq");
+        return allowed;
+    }
+
+    private async Task<object> AskFoundryAsync(string question, string bearerToken, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(FoundryTimeout);
+
+        var toolsUsed = new List<string>();
+        // The agent's stored instructions are fixed, so the date goes with each question.
+        var answer = await _foundry.AskAsync(
+            $"{DateContextLine(GetCurrentDateContext())}\n\n{question}",
+            MaxToolRounds,
+            async (name, arguments) =>
+            {
+                toolsUsed.Add(name);
+                return await ExecuteToolAsync(name, arguments, bearerToken, timeout.Token);
+            },
+            timeout.Token);
+
+        return BuildResult(answer ?? OutOfRoundsAnswer, [], toolsUsed);
+    }
+
+    private async Task<object> AskGroqAsync(string question, string bearerToken, CancellationToken cancellationToken)
     {
         var dateContext = GetCurrentDateContext();
         var sources = new List<object>();
@@ -46,22 +115,14 @@ public sealed class ChatbotService
             var turn = await _groq.ChatAsync(messages, ToolDefinitions, 0.2, cancellationToken);
             if (turn.ToolCalls.Count == 0)
             {
-                return new
-                {
-                    answer = string.IsNullOrWhiteSpace(turn.Content)
-                        ? "I couldn't generate an answer right now."
-                        : turn.Content,
-                    sources,
-                    toolsUsed,
-                    ragUsed = toolsUsed.Contains("search_related") || sources.Count > 0,
-                };
+                return BuildResult(turn.Content, sources, toolsUsed);
             }
 
             messages.Add(turn.AssistantMessage);
             foreach (var call in turn.ToolCalls)
             {
                 toolsUsed.Add(call.Name);
-                var result = await ExecuteToolAsync(call, bearerToken, sources, cancellationToken);
+                var result = await ExecuteToolAsync(call.Name, call.Arguments, bearerToken, cancellationToken);
                 messages.Add(new JsonObject
                 {
                     ["role"] = "tool",
@@ -71,27 +132,29 @@ public sealed class ChatbotService
             }
         }
 
-        return new
-        {
-            answer = "I couldn't finish that question in time. Please try a more specific question.",
-            sources,
-            toolsUsed,
-            ragUsed = toolsUsed.Contains("search_related") || sources.Count > 0,
-        };
+        return BuildResult(OutOfRoundsAnswer, sources, toolsUsed);
     }
 
+    private static object BuildResult(string answer, List<object> sources, List<string> toolsUsed) => new
+    {
+        answer = string.IsNullOrWhiteSpace(answer) ? "I couldn't generate an answer right now." : answer,
+        sources,
+        toolsUsed,
+        ragUsed = toolsUsed.Contains("search_related") || sources.Count > 0,
+    };
+
     private async Task<string> ExecuteToolAsync(
-        GroqToolCall call,
+        string name,
+        string argumentsJson,
         string bearerToken,
-        List<object> sources,
         CancellationToken cancellationToken)
     {
         try
         {
-            using var arguments = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.Arguments) ? "{}" : call.Arguments);
+            using var arguments = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             var root = arguments.RootElement;
 
-            return call.Name switch
+            return name switch
             {
                 "get_balances" => await QueryJson("chatbot:getBalancesForCurrentUser", new { }, bearerToken, cancellationToken),
                 "get_spending_summary" => await QueryJson(
@@ -109,13 +172,13 @@ public sealed class ChatbotService
                     SettlementArgs(root),
                     bearerToken,
                     cancellationToken),
-                _ => JsonSerializer.Serialize(new { error = $"Unknown tool {call.Name}" }),
+                _ => JsonSerializer.Serialize(new { error = $"Unknown tool {name}" }),
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            Console.WriteLine($"Tool {call.Name} failed: {ex.Message}");
-            return JsonSerializer.Serialize(new { error = $"{call.Name} is unavailable right now." });
+            Console.WriteLine($"Tool {name} failed: {ex.Message}");
+            return JsonSerializer.Serialize(new { error = $"{name} is unavailable right now." });
         }
     }
 
@@ -219,20 +282,24 @@ public sealed class ChatbotService
     }
 
     private static string BuildSystemPrompt(object dateContext)
-    {
-        return string.Join('\n',
+        => $"{Instructions}\n\n{DateContextLine(dateContext)}";
+
+    private static string DateContextLine(object dateContext)
+        => $"Current date context: {JsonSerializer.Serialize(dateContext)}";
+
+    /// <summary>Shared by Groq and the Foundry agent. Republish the agent after changing it.</summary>
+    public static readonly string Instructions = string.Join('\n',
         [
             "You are Splitter's expense assistant.",
             "Answer only using data returned by your tools. Never invent transactions, amounts, or people.",
             "When the user asks about totals, balances, categories, or settle-ups, call the appropriate tool before answering.",
-            "For relative dates like today, this week, this month, yesterday, or last month, use the current date context below.",
+            "For relative dates like today, this week, this month, yesterday, or last month, use the current date context provided.",
             "When filtering by month, pass month as YYYY-MM (for example 2026-08).",
             "Positive netBalance means the counterparty owes the user; negative means the user owes the counterparty.",
             "If tool results do not contain the answer, say so clearly. Keep answers friendly and practical.",
-            "",
-            $"Current date context: {JsonSerializer.Serialize(dateContext)}",
+            "All amounts are in Indian rupees. Write them like ₹400.00.",
+            "Reply in plain text. Do not use Markdown.",
         ]);
-    }
 
     private static object GetCurrentDateContext()
     {
@@ -246,7 +313,7 @@ public sealed class ChatbotService
         };
     }
 
-    private static readonly JsonArray ToolDefinitions = new(
+    public static readonly JsonArray ToolDefinitions = new(
         Tool("get_balances", "Get who owes the current user money and who the user still owes. Use for settle-up and balance questions.", """{"type":"object","properties":{},"additionalProperties":false}"""),
         Tool("get_spending_summary", "Get spending totals, category totals, and balance overview. Optionally filter by month (YYYY-MM) and/or category.", """{"type":"object","properties":{"month":{"type":"string","description":"Optional month filter as YYYY-MM, e.g. 2026-08"},"category":{"type":"string","description":"Optional expense category filter, e.g. food"}},"additionalProperties":false}"""),
         Tool("list_expenses", "List the user's expenses with optional filters for category, month (YYYY-MM), group name, and limit. Use for biggest expenses, category spend, or recent activity.", """{"type":"object","properties":{"category":{"type":"string","description":"Expense category filter"},"month":{"type":"string","description":"Month filter as YYYY-MM, e.g. 2026-08"},"groupName":{"type":"string","description":"Group name filter; use private/none for non-group expenses"},"limit":{"type":"number","description":"Max expenses to return (default 50, max 100)"}},"additionalProperties":false}"""),

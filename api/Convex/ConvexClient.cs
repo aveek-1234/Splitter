@@ -20,6 +20,7 @@ public interface IConvexClient
     Task<JsonElement> MutationAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default);
     Task<JsonElement> ActionAsync(string path, object? args, string? bearerToken, CancellationToken cancellationToken = default);
     Task<JsonElement> QueryAsServerAsync(string path, object args, CancellationToken cancellationToken = default);
+    Task<JsonElement> MutationAsServerAsync(string path, object args, CancellationToken cancellationToken = default);
     Task<JsonElement> ActionAsServerAsync(string path, object args, CancellationToken cancellationToken = default);
 }
 
@@ -60,6 +61,9 @@ public sealed class ConvexClient : IConvexClient
 
     public Task<JsonElement> QueryAsServerAsync(string path, object args, CancellationToken cancellationToken = default)
         => SendAsync("api/query", path, WithServerSecret(args), null, cancellationToken);
+
+    public Task<JsonElement> MutationAsServerAsync(string path, object args, CancellationToken cancellationToken = default)
+        => SendAsync("api/mutation", path, WithServerSecret(args), null, cancellationToken);
 
     public Task<JsonElement> ActionAsServerAsync(string path, object args, CancellationToken cancellationToken = default)
         => SendAsync("api/action", path, WithServerSecret(args), null, cancellationToken);

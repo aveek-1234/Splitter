@@ -61,5 +61,11 @@ export default defineSchema({
         role: v.string(), // "admin" or "member"
         joinedAt: v.number(),
       }))
-  })
+  }),
+
+  // Foundry chatbot questions used per month, across all users
+  aiUsage: defineTable({
+    month: v.string(), // "YYYY-MM" in UTC
+    foundryQuestions: v.number(),
+  }).index("by_month", ["month"])
 });
