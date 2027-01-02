@@ -24,6 +24,7 @@ services:
       Qdrant__Collection: splitter_embeddings
       Ollama__BaseUrl: http://ollama:11434
       Ollama__EmbedModel: nomic-embed-text
+      Rag__ReindexOnStartup: "true"
       CLERK_JWT_ISSUER_DOMAIN: ${CLERK_JWT_ISSUER_DOMAIN}
       CONVEX_URL: ${CONVEX_URL}
       GROQ_API_KEY: ${GROQ_API_KEY}
@@ -69,7 +70,7 @@ services:
       - "127.0.0.1:6333:6333"
       - "127.0.0.1:6334:6334"
     volumes:
-      - qdrant_data:/var/lib/qdrant
+      - qdrant_data:/qdrant/storage
     restart: unless-stopped
     networks:
       - splitter-network

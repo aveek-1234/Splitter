@@ -245,6 +245,22 @@ type LoadedUserChatData = {
   userSettlements: Doc<"settlements">[];
 };
 
+function isInExpense(expense: Doc<"expenses">, userId: Id<"users">): boolean {
+  return (
+    expense.paidByUserId === userId ||
+    expense.splits.some((split) => split.userId === userId)
+  );
+}
+
+function isInSettlement(
+  settlement: Doc<"settlements">,
+  userId: Id<"users">,
+): boolean {
+  return (
+    settlement.paidByUserId === userId || settlement.receivedByUserId === userId
+  );
+}
+
 async function loadUserChatData(ctx: QueryCtx): Promise<LoadedUserChatData> {
   const currentUser = await ctx.runQuery(api.users.getCurrentUser);
 
@@ -258,18 +274,12 @@ async function loadUserChatData(ctx: QueryCtx): Promise<LoadedUserChatData> {
   const userById: UserMap = new Map(users.map((user) => [user._id, user]));
   const groupById: GroupMap = new Map(groups.map((group) => [group._id, group]));
 
-  const userExpenses = allExpenses.filter((expense) => {
-    if (expense.paidByUserId === currentUser._id) {
-      return true;
-    }
+  const userExpenses = allExpenses.filter((expense) =>
+    isInExpense(expense, currentUser._id),
+  );
 
-    return expense.splits.some((split) => split.userId === currentUser._id);
-  });
-
-  const userSettlements = allSettlements.filter(
-    (settlement) =>
-      settlement.paidByUserId === currentUser._id ||
-      settlement.receivedByUserId === currentUser._id,
+  const userSettlements = allSettlements.filter((settlement) =>
+    isInSettlement(settlement, currentUser._id),
   );
 
   return {
@@ -557,6 +567,89 @@ export const listSettlementsForCurrentUser = query({
       },
       count: settlements.length,
       settlements,
+    };
+  },
+});
+
+
+const MAX_RECORDS_BY_ID = 20;
+
+/**
+ * Loads the records a vector search matched. The search index can be out of date, so
+ * records that were deleted or that the signed-in user is not part of are left out.
+ */
+export const getRecordsByIdsForCurrentUser = query({
+  args: {
+    expenseIds: v.array(v.string()),
+    settlementIds: v.array(v.string()),
+  },
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ expenses: ChatExpense[]; settlements: ChatSettlement[] }> => {
+    if (args.expenseIds.length + args.settlementIds.length > MAX_RECORDS_BY_ID) {
+      throw new Error(`At most ${MAX_RECORDS_BY_ID} records can be loaded at once`);
+    }
+
+    const currentUser: Doc<"users"> = await ctx.runQuery(
+      api.users.getCurrentUser,
+    );
+
+    const expenses: Doc<"expenses">[] = [];
+    for (const rawId of args.expenseIds) {
+      const id = ctx.db.normalizeId("expenses", rawId);
+      const expense = id && (await ctx.db.get(id));
+      if (expense && isInExpense(expense, currentUser._id)) {
+        expenses.push(expense);
+      }
+    }
+
+    const settlements: Doc<"settlements">[] = [];
+    for (const rawId of args.settlementIds) {
+      const id = ctx.db.normalizeId("settlements", rawId);
+      const settlement = id && (await ctx.db.get(id));
+      if (settlement && isInSettlement(settlement, currentUser._id)) {
+        settlements.push(settlement);
+      }
+    }
+
+    const userIds = new Set<Id<"users">>();
+    const groupIds = new Set<Id<"groups">>();
+    for (const expense of expenses) {
+      userIds.add(expense.paidByUserId);
+      expense.splits.forEach((split) => userIds.add(split.userId));
+      if (expense.groupId) groupIds.add(expense.groupId);
+    }
+    for (const settlement of settlements) {
+      userIds.add(settlement.paidByUserId);
+      userIds.add(settlement.receivedByUserId);
+      if (settlement.groupId) groupIds.add(settlement.groupId);
+    }
+
+    const userById: UserMap = new Map();
+    for (const id of userIds) {
+      const user = await ctx.db.get(id);
+      if (user) userById.set(id, user);
+    }
+    const groupById: GroupMap = new Map();
+    for (const id of groupIds) {
+      const group = await ctx.db.get(id);
+      if (group) groupById.set(id, group);
+    }
+
+    return {
+      expenses: await buildChatExpenses(
+        expenses,
+        currentUser._id,
+        userById,
+        groupById,
+      ),
+      settlements: await buildChatSettlements(
+        settlements,
+        currentUser._id,
+        userById,
+        groupById,
+      ),
     };
   },
 });

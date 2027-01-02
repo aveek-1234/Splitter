@@ -19,13 +19,17 @@ public sealed class OllamaClient
             ?? "nomic-embed-text";
     }
 
-    public async Task<float[]> EmbedAsync(string text, CancellationToken cancellationToken = default)
+    // nomic-embed-text is trained to expect these prefixes; without them matches are poor.
+    public async Task<float[]> EmbedQueryAsync(string text, CancellationToken cancellationToken = default)
     {
-        var embeddings = await EmbedManyAsync(new[] { text }, cancellationToken);
+        var embeddings = await EmbedAsync([$"search_query: {text}"], cancellationToken);
         return embeddings[0];
     }
 
-    public async Task<List<float[]>> EmbedManyAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken = default)
+    public Task<List<float[]>> EmbedDocumentsAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken = default)
+        => EmbedAsync(texts.Select(text => $"search_document: {text}").ToList(), cancellationToken);
+
+    private async Task<List<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
     {
         using var response = await _http.PostAsJsonAsync("api/embed", new
         {

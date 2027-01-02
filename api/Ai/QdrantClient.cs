@@ -24,33 +24,53 @@ public sealed class QdrantClient
     public async Task EnsureCollectionAsync(CancellationToken cancellationToken = default)
     {
         using var existing = await _http.GetAsync($"collections/{Uri.EscapeDataString(_collection)}", cancellationToken);
-        if (existing.IsSuccessStatusCode)
+        if (!existing.IsSuccessStatusCode)
         {
-            return;
-        }
+            using var create = await _http.PutAsJsonAsync(
+                $"collections/{Uri.EscapeDataString(_collection)}",
+                new
+                {
+                    vectors = new { size = 768, distance = "Cosine" },
+                },
+                cancellationToken);
 
-        using var create = await _http.PutAsJsonAsync(
-            $"collections/{Uri.EscapeDataString(_collection)}",
-            new
+            // Conflict means another job created it first.
+            if (create.StatusCode != System.Net.HttpStatusCode.Conflict)
             {
-                vectors = new { size = 768, distance = "Cosine" },
-            },
-            cancellationToken);
-
-        if (!create.IsSuccessStatusCode)
-        {
-            var text = await create.Content.ReadAsStringAsync(cancellationToken);
-            throw new InvalidOperationException($"Qdrant collection setup failed: {(int)create.StatusCode} {text}");
+                await EnsureSuccessAsync(create, "collection setup", cancellationToken);
+            }
         }
+
+        // Every search filters on participantIds. Creating an index that exists is a no-op.
+        using var index = await _http.PutAsJsonAsync(
+            $"collections/{Uri.EscapeDataString(_collection)}/index?wait=true",
+            new { field_name = "participantIds", field_schema = "keyword" },
+            cancellationToken);
+        await EnsureSuccessAsync(index, "index setup", cancellationToken);
     }
 
-    public async Task<List<QdrantSearchHit>> SearchAsync(float[] vector, int limit, CancellationToken cancellationToken = default)
+    /// <summary>Finds the closest records that <paramref name="userId"/> is part of.</summary>
+    public async Task<List<QdrantSearchHit>> SearchAsync(
+        float[] vector,
+        string userId,
+        int limit,
+        CancellationToken cancellationToken = default)
     {
+        // Without a user the search would cover everyone's records.
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+
         using var response = await _http.PostAsJsonAsync(
             $"collections/{Uri.EscapeDataString(_collection)}/points/search",
             new
             {
                 vector,
+                filter = new
+                {
+                    must = new[]
+                    {
+                        new { key = "participantIds", match = new { value = userId } },
+                    },
+                },
                 limit,
                 with_payload = true,
             },
@@ -101,17 +121,43 @@ public sealed class QdrantClient
         }
     }
 
-    public async Task DeleteAsync(string id, CancellationToken cancellationToken = default)
-    {
-        using var response = await _http.PostAsJsonAsync(
-            $"collections/{Uri.EscapeDataString(_collection)}/points/delete",
-            new { ids = new[] { id } },
+    public Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+        => DeletePointsAsync(new { points = new[] { id } }, cancellationToken);
+
+    /// <summary>Removes every point that was not saved at or after <paramref name="since"/>.</summary>
+    public Task DeleteNotIndexedSinceAsync(DateTimeOffset since, CancellationToken cancellationToken = default)
+        => DeletePointsAsync(
+            new
+            {
+                filter = new
+                {
+                    // must_not also matches older points that have no indexedAt at all.
+                    must_not = new[]
+                    {
+                        new { key = "indexedAt", range = new { gte = since.ToUnixTimeMilliseconds() } },
+                    },
+                },
+            },
             cancellationToken);
 
+    private async Task DeletePointsAsync(object selector, CancellationToken cancellationToken)
+    {
+        using var response = await _http.PostAsJsonAsync(
+            $"collections/{Uri.EscapeDataString(_collection)}/points/delete?wait=true",
+            selector,
+            cancellationToken);
+        await EnsureSuccessAsync(response, "delete", cancellationToken);
+    }
+
+    private static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        string operation,
+        CancellationToken cancellationToken)
+    {
         if (!response.IsSuccessStatusCode)
         {
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
-            throw new InvalidOperationException($"Qdrant delete failed: {(int)response.StatusCode} {text}");
+            throw new InvalidOperationException($"Qdrant {operation} failed: {(int)response.StatusCode} {text}");
         }
     }
 }

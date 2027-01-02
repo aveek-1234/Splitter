@@ -6,6 +6,8 @@ namespace Splitter.Api.Jobs;
 
 public sealed class EmbeddingJobs
 {
+    private const int ReindexBatchSize = 20;
+
     private readonly IConvexClient _convex;
     private readonly OllamaClient _ollama;
     private readonly QdrantClient _qdrant;
@@ -41,7 +43,7 @@ public sealed class EmbeddingJobs
         }
 
         var text = document.GetProperty("text").GetString() ?? string.Empty;
-        var embeddings = await _ollama.EmbedManyAsync(new[] { text }, cancellationToken);
+        var embeddings = await _ollama.EmbedDocumentsAsync(new[] { text }, cancellationToken);
         var point = BuildPoint(document, embeddings[0]);
         await _qdrant.UpsertAsync(new[] { point }, cancellationToken);
     }
@@ -55,42 +57,56 @@ public sealed class EmbeddingJobs
         await _qdrant.DeleteAsync(id, cancellationToken);
     }
 
-    public async Task BackfillAsync(int batchSize, CancellationToken cancellationToken)
+    /// <summary>
+    /// Saves every record again, then removes points whose record no longer exists.
+    /// Also recovers jobs lost in a restart, because Hangfire's queue is in memory.
+    /// </summary>
+    public async Task ReindexAsync(CancellationToken cancellationToken)
     {
+        var startedAt = DateTimeOffset.UtcNow;
         await _qdrant.EnsureCollectionAsync(cancellationToken);
         var documents = await _convex.QueryAsServerAsync("embeddings:getAllEmbeddableDocuments", new { }, cancellationToken);
         if (documents.ValueKind != JsonValueKind.Array)
         {
-            return;
+            throw new InvalidOperationException("Convex did not return a list of documents to index.");
         }
 
-        var list = documents.EnumerateArray().Select(d => d.Clone()).ToList();
-        for (var i = 0; i < list.Count; i += batchSize)
+        var count = 0;
+        foreach (var batch in documents.EnumerateArray().Chunk(ReindexBatchSize))
         {
-            var batch = list.Skip(i).Take(batchSize).ToList();
             var texts = batch.Select(doc => doc.GetProperty("text").GetString() ?? string.Empty).ToList();
-            var embeddings = await _ollama.EmbedManyAsync(texts, cancellationToken);
+            var embeddings = await _ollama.EmbedDocumentsAsync(texts, cancellationToken);
             var points = batch.Select((doc, index) => BuildPoint(doc, embeddings[index])).ToList();
             await _qdrant.UpsertAsync(points, cancellationToken);
-            await Task.Delay(500, cancellationToken);
+            count += points.Count;
         }
+
+        // Reached only if every batch was saved, so a failed run never removes anything.
+        await _qdrant.DeleteNotIndexedSinceAsync(startedAt, cancellationToken);
+        _logger.LogInformation("Reindexed {Count} records for chatbot search", count);
     }
 
     private static QdrantPoint BuildPoint(JsonElement document, float[] embedding)
     {
-        var sourceTable = document.GetProperty("sourceTable").GetString() ?? "unknown";
-        var sourceId = document.GetProperty("sourceId").GetString() ?? Guid.NewGuid().ToString();
+        var sourceTable = document.GetProperty("sourceTable").GetString();
+        var sourceId = document.GetProperty("sourceId").GetString();
+        var participantIds = document.TryGetProperty("participantIds", out var ids) && ids.ValueKind == JsonValueKind.Array
+            ? ids.EnumerateArray().Select(id => id.GetString()).Where(id => !string.IsNullOrWhiteSpace(id)).ToArray()
+            : [];
+        if (participantIds.Length == 0)
+        {
+            // Searches are limited by participant, so a record must say who it belongs to.
+            throw new InvalidOperationException($"{sourceTable}:{sourceId} has no participantIds.");
+        }
+
         var id = UuidV5.Create(UuidV5.DnsNamespace, $"{sourceTable}:{sourceId}").ToString();
+        // Only IDs are kept here; the chatbot loads the record itself from Convex.
         return new QdrantPoint(id, embedding, new
         {
             sourceTable,
             sourceId,
-            entityType = document.TryGetProperty("entityType", out var entityType) ? entityType.GetString() : sourceTable,
-            entityId = document.TryGetProperty("entityId", out var entityId) ? entityId.GetString() : sourceId,
-            text = document.TryGetProperty("text", out var text) ? text.GetString() : "",
-            createdAt = document.TryGetProperty("createdAt", out var createdAt) && createdAt.ValueKind == JsonValueKind.Number
-                ? createdAt.GetInt64()
-                : 0,
+            participantIds,
+            indexedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         });
     }
 }

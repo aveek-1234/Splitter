@@ -124,6 +124,14 @@ app.Lifetime.ApplicationStarted.Register(() =>
         "spending-insights",
         job => job.SendSpendingInsightsAsync(),
         Cron.Daily(10));
+    RecurringJob.AddOrUpdate<EmbeddingJobs>(
+        "reindex-embeddings",
+        job => job.ReindexAsync(CancellationToken.None),
+        Cron.Daily(3));
+    if (app.Configuration.GetValue("Rag:ReindexOnStartup", false))
+    {
+        BackgroundJob.Enqueue<EmbeddingJobs>(job => job.ReindexAsync(CancellationToken.None));
+    }
 });
 
 app.Run();

@@ -4,37 +4,22 @@ import { Doc, Id } from "./_generated/dataModel";
 import { requireServer, serverArgs } from "./serverAuth";
 
 export type EmbeddableDocument = {
-  sourceTable: "users" | "groups" | "expenses" | "settlements";
+  sourceTable: "expenses" | "settlements";
   sourceId: string;
-  entityType: string;
-  entityId: string;
   text: string;
-  createdAt: number;
+  /** Everyone who may find this record. Must match loadUserChatData in chatbot.ts. */
+  participantIds: Id<"users">[];
 };
 
 type UserMap = Map<Id<"users">, Doc<"users">>;
 type GroupMap = Map<Id<"groups">, Doc<"groups">>;
 
-function buildUserDocument(user: Doc<"users">): EmbeddableDocument {
-  return {
-    sourceTable: "users",
-    sourceId: user._id,
-    entityType: "users",
-    entityId: user._id,
-    text: [user.name, user.email].filter(Boolean).join(" "),
-    createdAt: user._creationTime,
-  };
-}
-
-function buildGroupDocument(group: Doc<"groups">): EmbeddableDocument {
-  return {
-    sourceTable: "groups",
-    sourceId: group._id,
-    entityType: "groups",
-    entityId: group._id,
-    text: [group.name, group.description ?? ""].filter(Boolean).join(" "),
-    createdAt: group._creationTime,
-  };
+/** Joins the parts that have a value into sentences, which embed better than key:value text. */
+function toSentences(parts: (string | false | undefined)[]): string {
+  return parts
+    .filter(Boolean)
+    .map((part) => `${part}.`)
+    .join(" ");
 }
 
 function buildExpenseDocument(
@@ -44,29 +29,27 @@ function buildExpenseDocument(
 ): EmbeddableDocument {
   const paidByUser = userById.get(expense.paidByUserId);
   const group = expense.groupId ? groupById.get(expense.groupId) : undefined;
-  const splitterText = expense.splits
-    .map((split) => {
-      const splitUser = userById.get(split.userId);
-      return `${splitUser?.name ?? "Unknown user"}:${split.amount}`;
-    })
-    .join(" ");
+  const participantIds = [
+    ...new Set([
+      expense.paidByUserId,
+      ...expense.splits.map((split) => split.userId),
+    ]),
+  ];
+  const sharedWith = participantIds
+    .filter((userId) => userId !== expense.paidByUserId)
+    .map((userId) => userById.get(userId)?.name ?? "Unknown user");
 
   return {
     sourceTable: "expenses",
     sourceId: expense._id,
-    entityType: "expenses",
-    entityId: expense._id,
-    text: [
+    text: toSentences([
       expense.description,
-      expense.category ?? "",
-      `amount:${expense.amount}`,
-      `paidBy:${paidByUser?.name ?? "Unknown user"}`,
-      `group:${group?.name ?? "private"}`,
-      splitterText,
-    ]
-      .filter(Boolean)
-      .join(" "),
-    createdAt: expense._creationTime,
+      expense.category && `Category: ${expense.category}`,
+      group && `Group: ${group.name}`,
+      `Paid by ${paidByUser?.name ?? "Unknown user"}`,
+      sharedWith.length > 0 && `Shared with ${sharedWith.join(", ")}`,
+    ]),
+    participantIds,
   };
 }
 
@@ -84,18 +67,12 @@ function buildSettlementDocument(
   return {
     sourceTable: "settlements",
     sourceId: settlement._id,
-    entityType: "settlements",
-    entityId: settlement._id,
-    text: [
-      settlement.note ?? "",
-      `amount:${settlement.amount}`,
-      `paidBy:${paidByUser?.name ?? "Unknown user"}`,
-      `receivedBy:${receivedByUser?.name ?? "Unknown user"}`,
-      `group:${group?.name ?? "private"}`,
-    ]
-      .filter(Boolean)
-      .join(" "),
-    createdAt: settlement._creationTime,
+    text: toSentences([
+      settlement.note,
+      `Settlement paid by ${paidByUser?.name ?? "Unknown user"} to ${receivedByUser?.name ?? "Unknown user"}`,
+      group && `Group: ${group.name}`,
+    ]),
+    participantIds: [settlement.paidByUserId, settlement.receivedByUserId],
   };
 }
 
@@ -150,14 +127,6 @@ export const getAllEmbeddableDocuments = query({
     const groupById = new Map(groups.map((group) => [group._id, group]));
 
     const documents: EmbeddableDocument[] = [];
-
-    for (const user of users) {
-      documents.push(buildUserDocument(user));
-    }
-
-    for (const group of groups) {
-      documents.push(buildGroupDocument(group));
-    }
 
     for (const expense of expenses) {
       documents.push(buildExpenseDocument(expense, userById, groupById));
